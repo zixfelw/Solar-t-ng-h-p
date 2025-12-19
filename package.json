@@ -1,0 +1,26 @@
+{
+  "name": "lumentree-solar-pro",
+  "version": "1.0.0",
+  "description": "Professional Solar Energy Monitoring Dashboard for Lumentree Inverters - Real-time MQTT + HTTP API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": ["solar", "energy", "monitoring", "lumentree", "inverter", "mqtt", "dashboard"],
+  "author": "LumenTree Solar Pro Team",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lumentree-solar/lumentree-solar-pro"
+  },
+  "dependencies": {
+    "axios": "^1.13.2",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.3",
+    "express": "^5.2.1",
+    "mqtt": "^5.14.1",
+    "node-cache": "^5.1.2",
+    "socket.io": "^4.8.1"
+  }
+}
