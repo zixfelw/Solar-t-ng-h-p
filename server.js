@@ -624,8 +624,8 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Serve frontend
-app.get('*', (req, res) => {
+// Serve frontend - Express 5 compatible catch-all route
+app.get('/{*splat}', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
