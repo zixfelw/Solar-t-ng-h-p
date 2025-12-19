@@ -10,6 +10,7 @@ let currentDeviceSN = null;
 let dailyChart = null;
 let monthlyChart = null;
 let yearlyChart = null;
+let isDemoMode = false;
 
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
@@ -39,12 +40,16 @@ document.addEventListener('DOMContentLoaded', () => {
   socket.on('subscribed', (data) => {
     console.log('Subscribed to device:', data);
     currentDeviceSN = data.deviceSN;
+    isDemoMode = data.demoMode || false;
     updateDeviceInfo(data.deviceInfo);
+    updateDemoModeIndicator();
   });
   
   socket.on('deviceData', (data) => {
     console.log('Received device data:', data);
+    isDemoMode = data.demoMode || false;
     updateRealtimeData(data.data);
+    updateDemoModeIndicator();
   });
   
   socket.on('disconnect', () => {
@@ -122,7 +127,10 @@ function connectDevice() {
     .then(data => {
       if (data.success) {
         showDashboard();
+        isDemoMode = data.demoMode || false;
         updateDeviceInfo(data.device);
+        updateDemoModeIndicator();
+        
         if (data.realtimeData) {
           updateRealtimeData(data.realtimeData);
         }
@@ -135,7 +143,7 @@ function connectDevice() {
         loadMonthlyData();
         loadYearlyData();
         
-        updateStatus('Đang theo dõi', 'green');
+        updateStatus(isDemoMode ? 'Demo Mode' : 'Đang theo dõi', 'green');
       } else {
         updateStatus('Lỗi kết nối', 'red');
         alert(data.error || 'Không thể kết nối đến thiết bị');
@@ -181,6 +189,29 @@ function updateStatus(text, color) {
       break;
     default:
       statusDot.classList.add('bg-gray-400');
+  }
+}
+
+// Update demo mode indicator
+function updateDemoModeIndicator() {
+  let demoBadge = document.getElementById('demoBadge');
+  
+  if (isDemoMode) {
+    if (!demoBadge) {
+      demoBadge = document.createElement('div');
+      demoBadge.id = 'demoBadge';
+      demoBadge.className = 'fixed top-20 right-4 z-50 px-4 py-2 bg-orange-500 text-white font-semibold rounded-lg shadow-lg flex items-center gap-2 animate-pulse';
+      demoBadge.innerHTML = `
+        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+        </svg>
+        <span>DEMO MODE</span>
+      `;
+      document.body.appendChild(demoBadge);
+    }
+    demoBadge.style.display = 'flex';
+  } else if (demoBadge) {
+    demoBadge.style.display = 'none';
   }
 }
 
