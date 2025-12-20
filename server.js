@@ -323,6 +323,10 @@ function generateModbusReadCommand(slaveId, funcCode, startAddr, numRegs) {
   return result.toString('hex');
 }
 
+// Track MQTT error count to reduce spam
+const mqttErrorCount = new Map();
+const MQTT_MAX_ERRORS = 3; // Only log first 3 errors
+
 // Connect to MQTT for a device
 function connectMQTT(deviceSN, deviceId) {
   const clientKey = deviceSN;
@@ -337,7 +341,9 @@ function connectMQTT(deviceSN, deviceId) {
   
   console.log(`🔌 Connecting MQTT for device ${deviceSN}...`);
   console.log(`   Broker: ${MQTT_BROKER}:${MQTT_PORT}`);
-  console.log(`   Subscribe: ${subTopic}`);
+  
+  // Reset error count
+  mqttErrorCount.set(deviceSN, 0);
   
   const client = mqtt.connect(MQTT_BROKER, {
     port: MQTT_PORT,
@@ -345,33 +351,34 @@ function connectMQTT(deviceSN, deviceId) {
     password: MQTT_PASSWORD,
     clientId: clientId,
     keepalive: 60,
-    reconnectPeriod: 5000,
+    reconnectPeriod: 30000, // Reconnect every 30s instead of 5s
     connectTimeout: 15000
   });
   
   client.on('connect', () => {
     console.log(`✅ MQTT connected for ${deviceSN}`);
+    mqttErrorCount.set(deviceSN, 0); // Reset on success
+    
+    // Notify frontend MQTT is connected
+    io.to(`device_${deviceSN}`).emit('mqttStatus', { connected: true });
+    
     client.subscribe(subTopic, { qos: 0 }, (err) => {
       if (err) {
         console.error(`❌ Subscribe error for ${deviceSN}:`, err);
       } else {
         console.log(`✅ Subscribed to ${subTopic}`);
-        // Request initial data
         const readCmd = generateModbusReadCommand(1, 3, 0, 95);
         client.publish(pubTopic, Buffer.from(readCmd, 'hex'));
-        console.log(`📤 Sent Modbus read command to ${pubTopic}`);
       }
     });
   });
   
   client.on('message', (topic, message) => {
     const hexData = message.toString('hex');
-    console.log(`📥 MQTT message from ${topic} (${hexData.length} chars)`);
-    
     const parsed = parseModbusResponse(hexData);
     
     if (parsed) {
-      console.log(`✅ Parsed data: PV=${parsed.pvPower}W, Battery=${parsed.batterySOC}%, Grid=${parsed.gridPower}W`);
+      console.log(`✅ Real-time: PV=${parsed.pvPower}W, SOC=${parsed.batterySOC}%, Grid=${parsed.gridPower}W`);
       deviceData.set(deviceSN, parsed);
       io.to(`device_${deviceSN}`).emit('deviceData', {
         deviceSN,
@@ -381,24 +388,40 @@ function connectMQTT(deviceSN, deviceId) {
   });
   
   client.on('error', (err) => {
-    console.error(`❌ MQTT error for ${deviceSN}:`, err.message);
-    // Notify clients about error
-    io.to(`device_${deviceSN}`).emit('mqttError', {
-      deviceSN,
-      error: err.message
-    });
+    const errorCount = (mqttErrorCount.get(deviceSN) || 0) + 1;
+    mqttErrorCount.set(deviceSN, errorCount);
+    
+    // Only log first few errors to reduce spam
+    if (errorCount <= MQTT_MAX_ERRORS) {
+      console.error(`❌ MQTT error for ${deviceSN} (${errorCount}/${MQTT_MAX_ERRORS}):`, err.message);
+    } else if (errorCount === MQTT_MAX_ERRORS + 1) {
+      console.log(`⚠️ MQTT errors suppressed for ${deviceSN}. Will retry silently...`);
+    }
+    
+    // Only notify frontend once
+    if (errorCount === 1) {
+      io.to(`device_${deviceSN}`).emit('mqttStatus', { 
+        connected: false, 
+        error: 'MQTT server không khả dụng. Dữ liệu thống kê vẫn hoạt động qua HTTP API.'
+      });
+    }
   });
   
   client.on('close', () => {
-    console.log(`🔌 MQTT disconnected for ${deviceSN}`);
-    mqttClients.delete(clientKey);
+    const errorCount = mqttErrorCount.get(deviceSN) || 0;
+    if (errorCount <= MQTT_MAX_ERRORS) {
+      console.log(`🔌 MQTT disconnected for ${deviceSN}`);
+    }
   });
   
   client.on('reconnect', () => {
-    console.log(`🔄 MQTT reconnecting for ${deviceSN}...`);
+    const errorCount = mqttErrorCount.get(deviceSN) || 0;
+    if (errorCount <= MQTT_MAX_ERRORS) {
+      console.log(`🔄 MQTT reconnecting for ${deviceSN}...`);
+    }
   });
   
-  // Set up periodic data requests
+  // Set up periodic data requests (only when connected)
   const requestInterval = setInterval(() => {
     if (client.connected) {
       const readCmd = generateModbusReadCommand(1, 3, 0, 95);

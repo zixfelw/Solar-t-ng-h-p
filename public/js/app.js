@@ -54,7 +54,19 @@ document.addEventListener('DOMContentLoaded', () => {
   
   socket.on('mqttError', (data) => {
     console.error('MQTT Error:', data);
-    updateStatus('Lỗi MQTT: ' + data.error, 'red');
+    // Don't show red error - MQTT is optional, HTTP API still works
+    updateStatus('HTTP API (MQTT unavailable)', 'yellow');
+  });
+  
+  socket.on('mqttStatus', (data) => {
+    if (data.connected) {
+      updateStatus('Real-time MQTT', 'green');
+      hideNoDataMessage();
+    } else {
+      // MQTT unavailable but HTTP API works
+      updateStatus('HTTP API only', 'yellow');
+      showNoDataMessage(data.error || 'MQTT không khả dụng. Dữ liệu thống kê vẫn hoạt động.');
+    }
   });
   
   socket.on('error', (data) => {
