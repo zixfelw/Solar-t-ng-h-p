@@ -1,6 +1,7 @@
 /**
  * LumenTree Solar Pro - Frontend Application
  * Real-time Solar Energy Monitoring Dashboard
+ * REAL DATA ONLY - No Demo Mode
  */
 
 // Global state
@@ -10,7 +11,8 @@ let currentDeviceSN = null;
 let dailyChart = null;
 let monthlyChart = null;
 let yearlyChart = null;
-let isDemoMode = false;
+let hasReceivedRealtimeData = false;
+let connectionCheckInterval = null;
 
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
@@ -40,16 +42,24 @@ document.addEventListener('DOMContentLoaded', () => {
   socket.on('subscribed', (data) => {
     console.log('Subscribed to device:', data);
     currentDeviceSN = data.deviceSN;
-    isDemoMode = data.demoMode || false;
     updateDeviceInfo(data.deviceInfo);
-    updateDemoModeIndicator();
   });
   
   socket.on('deviceData', (data) => {
     console.log('Received device data:', data);
-    isDemoMode = data.demoMode || false;
+    hasReceivedRealtimeData = true;
+    hideNoDataMessage();
     updateRealtimeData(data.data);
-    updateDemoModeIndicator();
+  });
+  
+  socket.on('mqttError', (data) => {
+    console.error('MQTT Error:', data);
+    updateStatus('Lỗi MQTT: ' + data.error, 'red');
+  });
+  
+  socket.on('error', (data) => {
+    console.error('Socket Error:', data);
+    updateStatus('Lỗi: ' + data.message, 'red');
   });
   
   socket.on('disconnect', () => {
@@ -116,7 +126,9 @@ function connectDevice() {
   }
   
   currentDeviceId = deviceId;
+  hasReceivedRealtimeData = false;
   updateStatus('Đang kết nối...', 'yellow');
+  showNoDataMessage('Đang kết nối đến server Lumentree...');
   
   // Update URL
   window.history.replaceState({}, '', `?deviceId=${deviceId}`);
@@ -127,12 +139,15 @@ function connectDevice() {
     .then(data => {
       if (data.success) {
         showDashboard();
-        isDemoMode = data.demoMode || false;
         updateDeviceInfo(data.device);
-        updateDemoModeIndicator();
+        showWaitingState();
         
         if (data.realtimeData) {
+          hasReceivedRealtimeData = true;
+          hideNoDataMessage();
           updateRealtimeData(data.realtimeData);
+        } else {
+          showNoDataMessage('Đã kết nối! Đang chờ dữ liệu real-time từ MQTT...');
         }
         
         // Subscribe via socket
@@ -143,16 +158,37 @@ function connectDevice() {
         loadMonthlyData();
         loadYearlyData();
         
-        updateStatus(isDemoMode ? 'Demo Mode' : 'Đang theo dõi', 'green');
+        updateStatus('Đang theo dõi', 'green');
+        
+        // Check if we receive data within 30 seconds
+        if (connectionCheckInterval) {
+          clearInterval(connectionCheckInterval);
+        }
+        
+        let checkCount = 0;
+        connectionCheckInterval = setInterval(() => {
+          checkCount++;
+          if (hasReceivedRealtimeData) {
+            clearInterval(connectionCheckInterval);
+            hideNoDataMessage();
+          } else if (checkCount >= 6) { // After 30 seconds (6 x 5s)
+            clearInterval(connectionCheckInterval);
+            showNoDataMessage('Không nhận được dữ liệu real-time. Kiểm tra kết nối mạng hoặc Device ID.');
+            updateStatus('Chờ dữ liệu', 'yellow');
+          }
+        }, 5000);
+        
       } else {
+        hideNoDataMessage();
         updateStatus('Lỗi kết nối', 'red');
-        alert(data.error || 'Không thể kết nối đến thiết bị');
+        showErrorMessage(data.error || 'Không thể kết nối đến thiết bị. Kiểm tra Device ID và kết nối mạng.');
       }
     })
     .catch(err => {
       console.error('Connection error:', err);
+      hideNoDataMessage();
       updateStatus('Lỗi kết nối', 'red');
-      alert('Lỗi kết nối: ' + err.message);
+      showErrorMessage('Lỗi kết nối: ' + err.message + '. Kiểm tra server đang chạy.');
     });
 }
 
@@ -192,29 +228,6 @@ function updateStatus(text, color) {
   }
 }
 
-// Update demo mode indicator
-function updateDemoModeIndicator() {
-  let demoBadge = document.getElementById('demoBadge');
-  
-  if (isDemoMode) {
-    if (!demoBadge) {
-      demoBadge = document.createElement('div');
-      demoBadge.id = 'demoBadge';
-      demoBadge.className = 'fixed top-20 right-4 z-50 px-4 py-2 bg-orange-500 text-white font-semibold rounded-lg shadow-lg flex items-center gap-2 animate-pulse';
-      demoBadge.innerHTML = `
-        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-        </svg>
-        <span>DEMO MODE</span>
-      `;
-      document.body.appendChild(demoBadge);
-    }
-    demoBadge.style.display = 'flex';
-  } else if (demoBadge) {
-    demoBadge.style.display = 'none';
-  }
-}
-
 // Update device info
 function updateDeviceInfo(info) {
   if (!info) return;
@@ -225,9 +238,92 @@ function updateDeviceInfo(info) {
   document.getElementById('firmwareVersion').textContent = info.controllerVersion || '-';
 }
 
+// Show no data message
+function showNoDataMessage(message = 'Chưa có dữ liệu real-time. Đang chờ kết nối MQTT...') {
+  let noDataDiv = document.getElementById('noDataMessage');
+  if (!noDataDiv) {
+    noDataDiv = document.createElement('div');
+    noDataDiv.id = 'noDataMessage';
+    noDataDiv.className = 'fixed top-20 left-1/2 transform -translate-x-1/2 bg-yellow-100 dark:bg-yellow-900 border border-yellow-400 dark:border-yellow-600 text-yellow-800 dark:text-yellow-200 px-6 py-3 rounded-xl shadow-lg z-50 flex items-center gap-3';
+    noDataDiv.innerHTML = `
+      <svg class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
+        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+      </svg>
+      <span id="noDataText">${message}</span>
+    `;
+    document.body.appendChild(noDataDiv);
+  } else {
+    document.getElementById('noDataText').textContent = message;
+    noDataDiv.classList.remove('hidden');
+  }
+}
+
+function hideNoDataMessage() {
+  const noDataDiv = document.getElementById('noDataMessage');
+  if (noDataDiv) {
+    noDataDiv.classList.add('hidden');
+  }
+}
+
+// Show error message
+function showErrorMessage(message) {
+  let errorDiv = document.getElementById('errorMessage');
+  if (!errorDiv) {
+    errorDiv = document.createElement('div');
+    errorDiv.id = 'errorMessage';
+    errorDiv.className = 'fixed top-20 left-1/2 transform -translate-x-1/2 bg-red-100 dark:bg-red-900 border border-red-400 dark:border-red-600 text-red-800 dark:text-red-200 px-6 py-3 rounded-xl shadow-lg z-50 flex items-center gap-3';
+    document.body.appendChild(errorDiv);
+  }
+  errorDiv.innerHTML = `
+    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+      <path fill-rule="evenodd" d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12zM12 8.25a.75.75 0 01.75.75v3.75a.75.75 0 01-1.5 0V9a.75.75 0 01.75-.75zm0 8.25a.75.75 0 100-1.5.75.75 0 000 1.5z" clip-rule="evenodd"/>
+    </svg>
+    <span>${message}</span>
+    <button onclick="this.parentElement.remove()" class="ml-2 text-red-600 dark:text-red-300 hover:text-red-800">&times;</button>
+  `;
+  errorDiv.classList.remove('hidden');
+  
+  // Auto hide after 10 seconds
+  setTimeout(() => {
+    if (errorDiv) errorDiv.remove();
+  }, 10000);
+}
+
+function hideErrorMessage() {
+  const errorDiv = document.getElementById('errorMessage');
+  if (errorDiv) {
+    errorDiv.remove();
+  }
+}
+
+// Reset display values to show waiting state
+function showWaitingState() {
+  // Set all values to waiting indicator
+  document.getElementById('pvPowerValue').textContent = '-- W';
+  document.getElementById('pvVoltageValue').textContent = 'Đang chờ dữ liệu...';
+  document.getElementById('batteryPowerValue').textContent = '-- W';
+  document.getElementById('batterySOCValue').textContent = '--%';
+  document.getElementById('gridPowerValue').textContent = '-- W';
+  document.getElementById('gridVoltageValue').textContent = 'Đang chờ dữ liệu...';
+  document.getElementById('acPowerValue').textContent = '-- W';
+  document.getElementById('acVoltageValue').textContent = 'Đang chờ dữ liệu...';
+  document.getElementById('loadPowerValue').textContent = '-- W';
+  document.getElementById('loadDetailValue').textContent = 'Đang chờ dữ liệu...';
+  document.getElementById('inverterTemp').textContent = '--°C';
+  document.getElementById('lastUpdate').textContent = 'Chưa có';
+  document.getElementById('pvTodayValue').textContent = '-- kWh';
+  document.getElementById('batteryTodayValue').textContent = '-- / -- kWh';
+  document.getElementById('gridTodayValue').textContent = '-- kWh';
+  document.getElementById('loadTodayValue').textContent = '-- kWh';
+}
+
 // Update real-time data
 function updateRealtimeData(data) {
-  if (!data) return;
+  if (!data) {
+    showWaitingState();
+    return;
+  }
   
   // Update status
   if (data.online) {
@@ -237,7 +333,7 @@ function updateRealtimeData(data) {
   // PV Power
   const pvPower = data.pvPower || 0;
   document.getElementById('pvPowerValue').textContent = formatPower(pvPower);
-  document.getElementById('pvVoltageValue').textContent = `PV1: ${data.pv1Voltage || 0}V / PV2: ${data.pv2Voltage || 0}V`;
+  document.getElementById('pvVoltageValue').textContent = `PV1: ${(data.pv1Voltage || 0).toFixed(1)}V / PV2: ${(data.pv2Voltage || 0).toFixed(1)}V`;
   
   // Battery
   const batteryPower = data.batteryPower || 0;
@@ -260,11 +356,11 @@ function updateRealtimeData(data) {
   // Grid
   const gridPower = data.gridPower || 0;
   document.getElementById('gridPowerValue').textContent = formatPower(gridPower);
-  document.getElementById('gridVoltageValue').textContent = `${data.gridVoltage || 0}V / ${data.gridFrequency || 0}Hz`;
+  document.getElementById('gridVoltageValue').textContent = `${(data.gridVoltage || 0).toFixed(1)}V / ${(data.gridFrequency || 0).toFixed(1)}Hz`;
   
   // AC Output
   document.getElementById('acPowerValue').textContent = formatPower(data.acOutputPower || 0);
-  document.getElementById('acVoltageValue').textContent = `${data.acOutputVoltage || 0}V / ${data.acOutputFrequency || 0}Hz`;
+  document.getElementById('acVoltageValue').textContent = `${(data.acOutputVoltage || 0).toFixed(1)}V / ${(data.acOutputFrequency || 0).toFixed(1)}Hz`;
   
   // Load
   const loadPower = data.loadPower || 0;
@@ -337,6 +433,10 @@ async function loadDailyData() {
       document.getElementById('batteryTodayValue').textContent = `+${data.summary.batteryCharge.toFixed(1)} / -${data.summary.batteryDischarge.toFixed(1)} kWh`;
       document.getElementById('gridTodayValue').textContent = `${data.summary.gridIn.toFixed(1)} kWh`;
       document.getElementById('loadTodayValue').textContent = `${data.summary.totalLoad.toFixed(1)} kWh`;
+    } else {
+      console.log('No daily data:', data.message);
+      // Show empty chart
+      updateDailyChart({ pv: [], battery: [], grid: [], load: [], essential: [] });
     }
   } catch (err) {
     console.error('Error loading daily data:', err);
@@ -356,6 +456,9 @@ async function loadMonthlyData() {
     
     if (data.success) {
       updateMonthlyChart(data.data, data.month);
+    } else {
+      console.log('No monthly data:', data.message);
+      updateMonthlyChart({ pv: [], grid: [], load: [] }, month);
     }
   } catch (err) {
     console.error('Error loading monthly data:', err);
@@ -374,6 +477,9 @@ async function loadYearlyData() {
     
     if (data.success) {
       updateYearlyChart(data.data);
+    } else {
+      console.log('No yearly data:', data.message);
+      updateYearlyChart({ pv: [], grid: [], load: [] });
     }
   } catch (err) {
     console.error('Error loading yearly data:', err);
@@ -388,7 +494,7 @@ function getChartColors() {
     grid: isDark ? '#374151' : '#e5e7eb',
     pv: '#fbbf24',
     battery: '#22c55e',
-    grid: '#3b82f6',
+    gridColor: '#3b82f6',
     load: '#a855f7'
   };
 }
@@ -428,8 +534,8 @@ function updateDailyChart(chartData) {
         {
           label: 'Grid',
           data: chartData.grid || [],
-          borderColor: '#3b82f6',
-          backgroundColor: '#3b82f620',
+          borderColor: colors.gridColor,
+          backgroundColor: colors.gridColor + '20',
           fill: true,
           tension: 0.4
         },
@@ -458,7 +564,7 @@ function updateDailyChart(chartData) {
         tooltip: {
           callbacks: {
             label: function(context) {
-              return `${context.dataset.label}: ${context.raw.toFixed(2)} kWh`;
+              return `${context.dataset.label}: ${context.raw ? context.raw.toFixed(2) : 0} kWh`;
             }
           }
         }
@@ -506,7 +612,7 @@ function updateMonthlyChart(chartData, month) {
         {
           label: 'Grid',
           data: chartData.grid || [],
-          backgroundColor: '#3b82f6',
+          backgroundColor: colors.gridColor,
           borderRadius: 4
         },
         {
@@ -528,7 +634,7 @@ function updateMonthlyChart(chartData, month) {
         tooltip: {
           callbacks: {
             label: function(context) {
-              return `${context.dataset.label}: ${context.raw.toFixed(1)} kWh`;
+              return `${context.dataset.label}: ${context.raw ? context.raw.toFixed(1) : 0} kWh`;
             }
           }
         }
@@ -575,7 +681,7 @@ function updateYearlyChart(chartData) {
         {
           label: 'Grid Import',
           data: chartData.grid || [],
-          backgroundColor: '#3b82f6',
+          backgroundColor: colors.gridColor,
           borderRadius: 6
         },
         {
@@ -601,7 +707,7 @@ function updateYearlyChart(chartData) {
         tooltip: {
           callbacks: {
             label: function(context) {
-              return `${context.dataset.label}: ${context.raw.toFixed(1)} kWh`;
+              return `${context.dataset.label}: ${context.raw ? context.raw.toFixed(1) : 0} kWh`;
             }
           }
         }
